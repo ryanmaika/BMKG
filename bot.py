@@ -1,128 +1,185 @@
 import io
+import json
 import os
 import feedparser
 import requests
-from bs4 import BeautifulSoup
 from PIL import Image
 from atproto import Client, models
 from google import genai
 
-# 1. Konfigurasi
-RSS_URL = os.environ["X_RSS_URL"] or "https://xcancel.com/infoBMKG/rss"
-LAST_ID_FILE = "last_id.txt"
+# ==========================================
+# KONFIGURASI (Silakan ubah sesuai kota kamu)
+# ==========================================
+STATE_FILE = "state.json"
+
+# Contoh kode adm4 BMKG untuk wilayah DKI Jakarta (Gambir: 31.71.01.1001)
+# Cari kode wilayah lain di: https://kodewilayah.id
+KODE_WILAYAH_CUACA = "31.71.01.1001"
+NAMA_KOTA_CUACA = "Jakarta"
+
+# URL API Resmi & Publik (Gratis)
+BMKG_GEMPA_URL = "https://data.bmkg.go.id/DataMKG/TEWS/autogempa.json"
+BMKG_IMAGE_BASE = "https://data.bmkg.go.id/DataMKG/TEWS/"
+BMKG_CUACA_URL = f"https://api.bmkg.go.id/publik/prakiraan-cuaca?adm4={KODE_WILAYAH_CUACA}"
+BMKG_ALERT_RSS = "https://www.bmkg.go.id/alerts/nowcast/id"
+# jbd = Jabodetabek, bdg = Bandung, sby = Surabaya, smg = Semarang
+BANJIR_API_URL = "https://data.petabencana.id/reports?city=jbd&disaster=flood"
+
+HEADERS = {"User-Agent": "Mozilla/5.0 (Bluesky-InfoBot/1.0)"}
 
 ai_client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
 
-# 2. Ambil feed RSS dengan User-Agent browser agar tidak diblokir
-headers = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
+def load_state():
+    if os.path.exists(STATE_FILE):
+        with open(STATE_FILE, "r") as f:
+            return json.load(f)
+    return {"gempa": "", "alert": "", "cuaca": "", "banjir": ""}
+
+
+def save_state(state):
+    with open(STATE_FILE, "w") as f:
+        json.dump(state, f, indent=2)
+
+
+def buat_teks_ai(instruksi):
+    res = ai_client.models.generate_content(
+        model="gemini-3.5-flash-lite",
+        contents=instruksi,
     )
-}
-res = requests.get(RSS_URL, headers=headers, timeout=30)
-feed = feedparser.parse(res.content)
+    return res.text.strip()[:295]
 
-if not feed.entries:
-    print("Tidak ada tweet ditemukan di RSS. Cek kembali URL RSS kamu.")
-    exit(0)
 
-latest_entry = feed.entries[0]
-tweet_id = latest_entry.get("id", latest_entry.get("link", ""))
-raw_title = latest_entry.get("title", "")
-raw_html = latest_entry.get("summary", "") or latest_entry.get("description", "")
+def post_ke_bluesky(bsky, teks, img_url=None, img_alt=""):
+    if img_url:
+        try:
+            r = requests.get(img_url, headers=HEADERS, timeout=25)
+            if r.status_code == 200:
+                img = Image.open(io.BytesIO(r.content)).convert("RGB")
+                w, h = img.size
+                buf = io.BytesIO()
+                img.save(buf, format="JPEG", quality=85, optimize=True)
+                bsky.send_image(
+                    text=teks,
+                    image=buf.getvalue(),
+                    image_alt=img_alt[:200],
+                    image_aspect_ratio=models.AppBskyEmbedDefs.AspectRatio(width=w, height=h),
+                )
+                print("Berhasil posting teks + gambar!")
+                return
+        except Exception as e:
+            print("Gagal unduh gambar, lanjut teks saja:", e)
 
-# 3. Cegah duplikat posting
-last_id = ""
-if os.path.exists(LAST_ID_FILE):
-    with open(LAST_ID_FILE, "r") as f:
-        last_id = f.read().strip()
+    bsky.send_post(text=teks)
+    print("Berhasil posting teks!")
 
-if tweet_id == last_id:
-    print("Belum ada tweet baru. Lewati posting.")
-    exit(0)
 
-# 4. Ekstrak teks bersih & URL gambar pertama dari HTML RSS
-soup = BeautifulSoup(raw_html, "html.parser")
-tweet_text = raw_title if raw_title else soup.get_text(" ", strip=True)
-
-image_url = None
-# Cek tag <img> di dalam isi RSS
-img_tag = soup.find("img")
-if img_tag and img_tag.get("src"):
-    image_url = img_tag["src"]
-
-# Cadangan: cek media_content atau enclosures (jika format RSS mendukungnya)
-if not image_url and latest_entry.get("media_content"):
-    image_url = latest_entry.media_content[0].get("url")
-if not image_url and latest_entry.get("enclosures"):
-    for enc in latest_entry.enclosures:
-        if "image" in enc.get("type", ""):
-            image_url = enc.get("href")
-            break
-
-print("Tweet baru:", tweet_text)
-print("URL gambar:", image_url)
-
-# 5. Olah teks dengan Gemini AI
-prompt = f"""
-Ubah informasi dari tweet berikut menjadi 1 postingan singkat untuk Bluesky dalam Bahasa Indonesia yang santai, informatif, dan menarik.
-Tweet asli: "{tweet_text}"
-
-Aturan wajib:
-1. Maksimal 300 karakter.
-2. Jangan gunakan tanda kutip di awal/akhir.
-3. Sertakan 1-2 hashtag relevan.
-4. Langsung berikan teks postingannya saja.
-"""
-
-response = ai_client.models.generate_content(
-    model="gemini-3.5-flash-lite",
-    contents=prompt,
-)
-isi_postingan = response.text.strip()[:290]
-
-# 6. Unduh & kompres gambar (jika ada) agar aman di bawah 1 MB Bluesky
-img_data = None
-aspect_ratio = None
-if image_url:
-    try:
-        img_res = requests.get(image_url, headers=headers, timeout=30)
-        if img_res.status_code == 200:
-            img = Image.open(io.BytesIO(img_res.content)).convert("RGB")
-            width, height = img.size
-            aspect_ratio = models.AppBskyEmbedDefs.AspectRatio(width=width, height=height)
-
-            buffer = io.BytesIO()
-            img.save(buffer, format="JPEG", quality=85, optimize=True)
-            img_data = buffer.getvalue()
-
-            # Jika masih > 950 KB, turunkan kualitas otomatis
-            if len(img_data) > 950_000:
-                buffer = io.BytesIO()
-                img.save(buffer, format="JPEG", quality=65, optimize=True)
-                img_data = buffer.getvalue()
-
-            print(f"Gambar siap diunggah ({len(img_data) // 1024} KB)")
-    except Exception as e:
-        print("Gagal mengunduh gambar, lanjut posting teks saja:", e)
-
-# 7. Posting ke Bluesky
+# Login Bluesky
 bsky_client = Client()
 bsky_client.login(os.environ["BLUESKY_HANDLE"], os.environ["BLUESKY_APP_PASSWORD"])
 
-if img_data:
-    post = bsky_client.send_image(
-        text=isi_postingan,
-        image=img_data,
-        image_alt=tweet_text[:200],
-        image_aspect_ratio=aspect_ratio,
-    )
-    print("Berhasil posting teks + gambar! URI:", post.uri)
-else:
-    post = bsky_client.send_post(text=isi_postingan)
-    print("Berhasil posting teks saja! URI:", post.uri)
+state = load_state()
+ada_update = False
 
-# 8. Simpan ID tweet terakhir
-with open(LAST_ID_FILE, "w") as f:
-    f.write(tweet_id)
+# ==========================================
+# 1. CEK DATA GEMPA TERBARU BMKG (+ Shakemap)
+# ==========================================
+try:
+    r = requests.get(BMKG_GEMPA_URL, headers=HEADERS, timeout=20)
+    gempa = r.json()["Infogempa"]["gempa"]
+    gempa_id = f"{gempa['Tanggal']} {gempa['Jam']}"
+
+    if gempa_id != state.get("gempa"):
+        info = (
+            f"Waktu: {gempa_id}\nMagnitudo: {gempa['Magnitude']}\n"
+            f"Kedalaman: {gempa['Kedalaman']}\nWilayah: {gempa['Wilayah']}\n"
+            f"Potensi: {gempa['Potensi']}\nDirasakan: {gempa.get('Dirasakan', '-')}"
+        )
+        teks = buat_teks_ai(
+            f"Ubah data BMKG ini jadi 1 post peringatan gempa Bluesky (Bahasa Indonesia, maks 300 karakter, sertakan emoji & #InfoBMKG #Gempa):\n{info}"
+        )
+        img_url = f"{BMKG_IMAGE_BASE}{gempa['Shakemap']}" if gempa.get("Shakemap") else None
+        post_ke_bluesky(bsky_client, teks, img_url, f"Shakemap Gempa M{gempa['Magnitude']} {gempa['Wilayah']}")
+        state["gempa"] = gempa_id
+        ada_update = True
+    else:
+        print("Gempa: tidak ada data baru.")
+except Exception as e:
+    print("Error cek gempa:", e)
+
+# ==========================================
+# 2. CEK PERINGATAN DINI CUACA EKSTREM BMKG
+# ==========================================
+try:
+    r = requests.get(BMKG_ALERT_RSS, headers=HEADERS, timeout=20)
+    feed = feedparser.parse(r.content)
+    if feed.entries:
+        entry = feed.entries[0]
+        alert_id = entry.get("id", entry.get("link", ""))
+        if alert_id != state.get("alert"):
+            judul = entry.get("title", "")
+            ringkasan = entry.get("summary", "")
+            teks = buat_teks_ai(
+                f"Ubah peringatan dini cuaca BMKG ini jadi 1 post Bluesky yang jelas (Bahasa Indonesia, maks 260 karakter, pakai emoji ⚠️ & #PeringatanDini #BMKG):\n{judul}\n{ringkasan}"
+            )
+            post_ke_bluesky(bsky_client, teks)
+            state["alert"] = alert_id
+            ada_update = True
+        else:
+            print("Peringatan dini: tidak ada data baru.")
+except Exception as e:
+    print("Error cek peringatan dini:", e)
+
+# ==========================================
+# 3. CEK PRAKIRAAN CUACA BMKG (Per 3 Jam)
+# ==========================================
+try:
+    r = requests.get(BMKG_CUACA_URL, headers=HEADERS, timeout=20)
+    data_cuaca = r.json()["data"][0]["cuaca"][0][0]
+    cuaca_id = data_cuaca["local_datetime"]
+
+    if cuaca_id != state.get("cuaca"):
+        info = (
+            f"Kota: {NAMA_KOTA_CUACA}\nWaktu: {cuaca_id}\n"
+            f"Kondisi: {data_cuaca['weather_desc']}\nSuhu: {data_cuaca['t']}°C\n"
+            f"Kelembapan: {data_cuaca['hu']}%\nAngin: {data_cuaca['ws']} km/j"
+        )
+        teks = buat_teks_ai(
+            f"Buat 1 post prakiraan cuaca singkat & ramah untuk Bluesky (Bahasa Indonesia, maks 300 karakter, sertakan emoji cuaca & #Cuaca{NAMA_KOTA_CUACA} #BMKG):\n{info}"
+        )
+        post_ke_bluesky(bsky_client, teks)
+        state["cuaca"] = cuaca_id
+        ada_update = True
+    else:
+        print("Cuaca: belum waktunya update baru.")
+except Exception as e:
+    print("Error cek cuaca:", e)
+
+# ==========================================
+# 4. CEK LAPORAN BANJIR (PetaBencana.id)
+# ==========================================
+try:
+    r = requests.get(BANJIR_API_URL, headers=HEADERS, timeout=20)
+    features = r.json().get("result", {}).get("features", [])
+    if features:
+        laporan = features[0]
+        prop = laporan.get("properties", {})
+        banjir_id = str(prop.get("pkey", ""))
+        if banjir_id and banjir_id != state.get("banjir"):
+            teks_laporan = prop.get("text", "Genangan/banjir terdeteksi.")
+            waktu = prop.get("created_at", "")
+            teks = buat_teks_ai(
+                f"Ubah laporan banjir ini jadi 1 post peringatan singkat untuk Bluesky (Bahasa Indonesia, maks 260 karakter, emoji 🌊 & #InfoBanjir):\nWaktu: {waktu}\nLaporan: {teks_laporan}"
+            )
+            img_url = prop.get("image_url")
+            post_ke_bluesky(bsky_client, teks, img_url, f"Laporan banjir: {teks_laporan}")
+            state["banjir"] = banjir_id
+            ada_update = True
+        else:
+            print("Banjir: tidak ada laporan baru.")
+except Exception as e:
+    print("Error cek banjir:", e)
+
+if ada_update:
+    save_state(state)
+    print("State berhasil diperbarui.")
