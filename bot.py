@@ -8,7 +8,7 @@ from atproto import Client, models
 from google import genai
 
 # 1. Konfigurasi
-RSS_URL = os.environ["X_RSS_URL"]
+RSS_URL = os.environ["X_RSS_URL"] or "https://xcancel.com/infoBMKG/rss"
 LAST_ID_FILE = "last_id.txt"
 
 ai_client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
