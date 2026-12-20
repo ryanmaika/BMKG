@@ -1,6 +1,5 @@
 atproto
 google-genai
-feedparser
 requests
 Pillow
-beautifulsoup4
+feedparser
