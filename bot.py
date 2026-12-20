@@ -222,7 +222,7 @@ try:
             f"Potensi: {gempa['Potensi']}\nDirasakan: {gempa.get('Dirasakan', '-')}"
         )
         teks = buat_teks_ai(
-            f"Ubah data BMKG ini jadi 1 post peringatan gempa Bluesky (Bahasa Indonesia, maks 260 karakter, emoji 🚨 & #InfoBMKG #Gempa):\n{info}"
+            f"Ubah data BMKG ini jadi 1 post peringatan gempa Bluesky (Bahasa Indonesia, maks 300 karakter, emoji 🚨 & #InfoBMKG #Gempa):\n{info}"
         )
         img_url = f"{BMKG_IMAGE_BASE}{gempa['Shakemap']}" if gempa.get("Shakemap") else None
         post_ke_bluesky(
@@ -250,7 +250,7 @@ try:
         if alert_id != state.get("alert"):
             judul = entry.get("title", "")
             teks = buat_teks_ai(
-                f"Ubah peringatan dini cuaca BMKG ini jadi 1 post Bluesky (Bahasa Indonesia, maks 260 karakter, emoji ⚠️ & #PeringatanDini #BMKG):\n{judul}\n{entry.get('summary', '')}"
+                f"Ubah peringatan dini cuaca BMKG ini jadi 1 post Bluesky (Bahasa Indonesia, maks 300 karakter, emoji ⚠️ & #PeringatanDini #BMKG):\n{judul}\n{entry.get('summary', '')}"
             )
             post_ke_bluesky(
                 teks,
@@ -284,7 +284,7 @@ for kb in KOTA_BANJIR:
             if banjir_id and banjir_id != state["banjir"].get(kode):
                 laporan = prop.get("text", "Genangan/banjir terdeteksi.")
                 teks = buat_teks_ai(
-                    f"Ubah laporan banjir di {nama_kota} ini jadi 1 post peringatan singkat Bluesky (Bahasa Indonesia, maks 260 karakter, emoji 🌊 & #InfoBanjir #{nama_kota.replace(' ', '')}):\nLaporan: {laporan}"
+                    f"Ubah laporan banjir di {nama_kota} ini jadi 1 post peringatan singkat Bluesky (Bahasa Indonesia, maks 300 karakter, emoji 🌊 & #InfoBanjir #{nama_kota.replace(' ', '')}):\nLaporan: {laporan}"
                 )
                 post_ke_bluesky(
                     teks,
@@ -315,7 +315,7 @@ if state.get("last_cuaca_date") != slot_jam:
             f"Kelembapan: {cuaca['hu']}%\nAngin: {cuaca['ws']} km/j"
         )
         teks = buat_teks_ai(
-            f"Buat 1 post prakiraan cuaca singkat & ramah untuk Bluesky (Bahasa Indonesia, maks 250 karakter, emoji cuaca & #Cuaca{kota['nama']} #BMKG):\n{info}"
+            f"Buat 1 post prakiraan cuaca singkat & ramah untuk Bluesky (Bahasa Indonesia, maks 300 karakter, emoji cuaca & #Cuaca{kota['nama']} #BMKG):\n{info}"
         )
         visual_cuaca = f"weather map and clean atmospheric sky view of {kota['nama']} Indonesia showing {kondisi} weather condition, realistic meteorological graphic, no text"
         post_ke_bluesky(
@@ -341,7 +341,7 @@ if state.get("last_buletin_date") != slot_jam:
         teks = buat_teks_ai(
             f"{topik['instruksi']}\n"
             f"Waktu saat ini: {waktu_str}.\n"
-            f"Aturan wajib: Bahasa Indonesia rapi, maks 260 karakter, gunakan emoji relevan, "
+            f"Aturan wajib: Bahasa Indonesia rapi, maks 300 karakter, gunakan emoji relevan, "
             f"akhiri dengan {topik['tag']}. Langsung isi postingannya saja."
         )
         post_ke_bluesky(
