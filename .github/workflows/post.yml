@@ -1,7 +1,7 @@
 name: X to Bluesky AI Agent
 
 on:
-  workflow_dispatch: # Dipicu oleh cron-job.org (misal tiap 15/30 menit)
+  workflow_dispatch: # Dipicu oleh cron-job.org atau tombol Run workflow manual
 
 permissions:
   contents: write
@@ -28,8 +28,8 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           X_RSS_URL: ${{ secrets.X_RSS_URL }}
         run: python bot.py
-        
-     - name: Save last tweet ID
+
+      - name: Save last tweet ID
         run: |
           if [ -f last_id.txt ]; then
             git config --global user.name "github-actions[bot]"
