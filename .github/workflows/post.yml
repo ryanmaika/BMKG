@@ -1,4 +1,4 @@
-name: BMKG & Info Banjir to Bluesky Bot
+name: BMKG & Info Banjir to Bluesky
 
 on:
   workflow_dispatch: # Dipicu oleh cron-job.org atau tombol Run workflow manual
