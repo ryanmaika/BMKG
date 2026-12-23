@@ -1,10 +1,10 @@
 {
   "gempa": "23 Des 2026 05:52:10 WIB",
-  "alert": "2.49.0.1.360.0.2026.12.23.11.63.005",
+  "alert": "2.49.0.1.360.0.2026.12.23.12.63.005",
   "cuaca": "2026-12-20 11:00:00",
   "banjir": {},
   "cuaca_index": 2,
   "last_cuaca_date": "2026-12-23 19",
-  "buletin_index": 4,
-  "last_buletin_date": "2026-12-23 18"
+  "buletin_index": 5,
+  "last_buletin_date": "2026-12-23 19"
 }
