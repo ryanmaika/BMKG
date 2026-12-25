@@ -3,8 +3,8 @@
   "alert": "2.49.0.1.360.0.2026.12.25.12.35.006",
   "cuaca": "2026-12-20 11:00:00",
   "banjir": {},
-  "cuaca_index": 0,
-  "last_cuaca_date": "2026-12-25 19",
-  "buletin_index": 4,
-  "last_buletin_date": "2026-12-25 19"
+  "cuaca_index": 1,
+  "last_cuaca_date": "2026-12-25 20",
+  "buletin_index": 5,
+  "last_buletin_date": "2026-12-25 20"
 }
