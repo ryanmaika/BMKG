@@ -1,7 +1,6 @@
 import io
 import json
 import os
-import urllib.parse
 import feedparser
 import requests
 from datetime import datetime, timezone, timedelta
@@ -13,12 +12,14 @@ from google import genai
 # KONFIGURASI UTAMA
 # =========================================================
 STATE_FILE = "state.json"
-HEADERS = {"User-Agent": "Mozilla/5.0 (Bluesky-BMKG-InfoBot/2.1)"}
+HEADERS = {"User-Agent": "Mozilla/5.0 (Bluesky-BMKG-InfoBot/2.2)"}
 
-# URL Data Publik Resmi (Real-time)
+# URL Data & Peta Publik Resmi BMKG (Real-time / Auto-update)
 BMKG_GEMPA_URL = "https://data.bmkg.go.id/DataMKG/TEWS/autogempa.json"
 BMKG_IMAGE_BASE = "https://data.bmkg.go.id/DataMKG/TEWS/"
 BMKG_ALERT_RSS = "https://www.bmkg.go.id/alerts/nowcast/id"
+BMKG_SATELIT_URL = "https://inderaja.bmkg.go.id/IMAGE/HIMA/H08_EH_Indonesia.png"
+BMKG_MARITIM_URL = "https://cdn.bmkg.go.id/DataMKG/MEWS/maritim/gelombang_maritim.png"
 
 # Daftar Kota Besar Indonesia untuk Rotasi Prakiraan Cuaca (API resmi BMKG adm4)
 KOTA_CUACA = [
@@ -42,7 +43,7 @@ KOTA_BANJIR = [
     {"kode": "smg", "nama": "Semarang"},
 ]
 
-# Daftar Topik Buletin Khusus (Dilengkapi prompt visual untuk peta/ilustrasi)
+# Daftar Topik Buletin Khusus (Hanya menggunakan peta resmi BMKG atau teks bersih)
 TOPIK_BULETIN = [
     {
         "nama": "Prediksi Iklim & Musim",
@@ -52,7 +53,7 @@ TOPIK_BULETIN = [
             "(transisi awal musim kemarau/hujan, curah hujan bulanan, dan indeks presipitasi). "
             "Beri catatan singkat untuk memantau rilis bulanan resmi di bmkg.go.id."
         ),
-        "visual": "clean flat satellite map illustration of Indonesia archipelago showing green and blue rainfall climate zones, meteorological style, no text",
+        "img_url": BMKG_SATELIT_URL,
     },
     {
         "nama": "Kualitas Udara & Indeks UV",
@@ -62,7 +63,7 @@ TOPIK_BULETIN = [
             "(konsentrasi PM2.5/PM10, kimia air hujan, dan tips aman paparan sinar UV). "
             "Arahkan pembaca mengecek angka real-time di situs resmi BMKG."
         ),
-        "visual": "modern atmospheric science illustration of clean blue sky, sun UV rays icon and subtle air quality haze over Indonesian city skyline, minimalist, no text",
+        "img_url": None,
     },
     {
         "nama": "Perubahan Iklim",
@@ -71,7 +72,7 @@ TOPIK_BULETIN = [
             "Buat 1 post singkat edukasi/pemantauan Perubahan Iklim "
             "(tren suhu rata-rata, anomali iklim, dan dampak gas rumah kaca di Indonesia)."
         ),
-        "visual": "globe centered on Indonesia showing warm orange and cool blue temperature anomaly heat map layers, scientific visualization style, no text",
+        "img_url": None,
     },
     {
         "nama": "Kekeringan Meteorologis & Cuaca Penerbangan",
@@ -80,7 +81,7 @@ TOPIK_BULETIN = [
             "Buat 1 post singkat tentang pemantauan Hari Tanpa Hujan (HTH)/peringatan dini kekeringan "
             "serta informasi cuaca penerbangan (METAR/TAF, angin lapisan atas, dan Volcanic Ash Advisory/debu vulkanik)."
         ),
-        "visual": "aviation meteorology satellite map over Indonesia with high altitude wind stream arrows and subtle volcanic ash cloud near mountain, clean graphic, no text",
+        "img_url": BMKG_SATELIT_URL,
     },
     {
         "nama": "Cuaca Maritim & Rob",
@@ -90,7 +91,7 @@ TOPIK_BULETIN = [
             "(tinggi gelombang laut, kecepatan angin perairan, arus laut, dan kewaspadaan banjir pesisir/rob). "
             "Sertakan pengingat cek maritim.bmkg.go.id sebelum melaut."
         ),
-        "visual": "oceanographic map of Indonesian seas with blue wave height contours and wind direction arrows, maritime forecast visualization, no text",
+        "img_url": BMKG_MARITIM_URL,
     },
     {
         "nama": "Tanda Waktu Nasional & Astronomi",
@@ -99,7 +100,7 @@ TOPIK_BULETIN = [
             "Buat 1 post singkat tentang Tanda Waktu Nasional (WIB, WITA, WIT) dan informasi astronomi "
             "(fase bulan, potensi gerhana, atau pengamatan hilal)."
         ),
-        "visual": "minimalist dark blue map of Indonesia divided into three vertical time zones WIB WITA WIT with glowing crescent moon and stars above, no text",
+        "img_url": None,
     },
     {
         "nama": "Geofisika Potensial & Seismologi Teknik",
@@ -108,7 +109,7 @@ TOPIK_BULETIN = [
             "Buat 1 post singkat tentang pemantauan Geofisika Potensial (magnet bumi & gravitasi) "
             "dan Seismologi Teknik (manfaat peta tingkat guncangan/shakemap serta analisis kerentanan seismik wilayah)."
         ),
-        "visual": "scientific illustration of Earth magnetic field lines and seismic wave contour rings across the Indonesian archipelago, dark navy background, no text",
+        "img_url": None,
     },
 ]
 
@@ -119,7 +120,7 @@ ai_client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
 
 bsky_handle = os.environ["BLUESKY_HANDLE"].strip().lstrip("@")
 bsky_password = os.environ["BLUESKY_APP_PASSWORD"].strip()
-print(f"Login Bluesky sebagai: '{bsky_handle}' (panjang password: {len(bsky_password)})")
+print(f"Login Bluesky sebagai: '{bsky_handle}'")
 
 bsky_client = Client()
 bsky_client.login(bsky_handle, bsky_password)
@@ -153,23 +154,12 @@ def buat_teks_ai(prompt):
     return res.text.strip()[:295]
 
 
-def url_gambar_ai(prompt_visual):
-    encoded = urllib.parse.quote(prompt_visual)
-    return f"https://image.pollinations.ai/prompt/{encoded}?width=1024&height=640&nologo=true"
-
-
-def post_ke_bluesky(teks, img_url=None, img_alt="", fallback_visual=None):
-    # Coba URL gambar utama dulu (misal: Shakemap BMKG / foto banjir)
-    kandidat_gambar = []
+def post_ke_bluesky(teks, img_url=None, img_alt=""):
+    """Posting ke Bluesky hanya dengan gambar asli (BMKG / PetaBencana). Jika tidak ada/gagal, kirim teks saja."""
     if img_url:
-        kandidat_gambar.append(img_url)
-    if fallback_visual:
-        kandidat_gambar.append(url_gambar_ai(fallback_visual))
-
-    for url in kandidat_gambar:
         try:
-            print(f"Mengunduh gambar: {url[:80]}...")
-            r = requests.get(url, headers=HEADERS, timeout=35)
+            print(f"Mengunduh gambar asli: {img_url[:80]}...")
+            r = requests.get(img_url, headers=HEADERS, timeout=35)
             if r.status_code == 200 and r.content:
                 img = Image.open(io.BytesIO(r.content)).convert("RGB")
                 w, h = img.size
@@ -189,14 +179,14 @@ def post_ke_bluesky(teks, img_url=None, img_alt="", fallback_visual=None):
                     image_alt=img_alt[:200],
                     image_aspect_ratio=models.AppBskyEmbedDefs.AspectRatio(width=w, height=h),
                 )
-                print(f"Berhasil posting teks + gambar ({len(data) // 1024} KB)!")
+                print(f"Berhasil posting teks + gambar asli ({len(data) // 1024} KB)!")
                 return
         except Exception as e:
-            print(f"Gagal unduh gambar ({url[:50]}): {e}")
+            print(f"Gagal unduh gambar asli ({img_url[:50]}): {e}")
 
-    # Jika semua gambar gagal diunduh, tetap posting teks agar tidak kehilangan info
+    # Jika tidak ada URL gambar atau gagal diunduh, langsung posting teks bersih
     bsky_client.send_post(text=teks)
-    print("Berhasil posting teks saja (semua gambar gagal diunduh).")
+    print("Berhasil posting teks saja.")
 
 
 # Waktu WIB saat ini
@@ -229,7 +219,6 @@ try:
             teks,
             img_url=img_url,
             img_alt=f"Shakemap Gempa M{gempa['Magnitude']} {gempa['Wilayah']}",
-            fallback_visual="seismograph earthquake map of Indonesia archipelago with red concentric epicenter rings, scientific style, no text",
         )
         state["gempa"] = gempa_id
         ada_update = True
@@ -239,7 +228,7 @@ except Exception as e:
     print("Error cek gempa:", e)
 
 # =========================================================
-# 2. PERINGATAN DINI CUACA EKSTREM BMKG
+# 2. PERINGATAN DINI CUACA EKSTREM BMKG + CITRA SATELIT ASLI
 # =========================================================
 try:
     r = requests.get(BMKG_ALERT_RSS, headers=HEADERS, timeout=20)
@@ -254,9 +243,8 @@ try:
             )
             post_ke_bluesky(
                 teks,
-                img_url=None,
-                img_alt=f"Ilustrasi peringatan dini cuaca: {judul}",
-                fallback_visual="satellite weather radar map of Indonesia showing dark storm rain clouds in yellow and red, meteorological visualization, no text",
+                img_url=BMKG_SATELIT_URL,
+                img_alt=f"Citra Satelit Himawari BMKG - {judul}",
             )
             state["alert"] = alert_id
             ada_update = True
@@ -266,7 +254,7 @@ except Exception as e:
     print("Error cek peringatan dini:", e)
 
 # =========================================================
-# 3. INFO BANJIR MULTI-KOTA (PetaBencana.id)
+# 3. INFO BANJIR MULTI-KOTA (FOTO ASLI PetaBencana.id)
 # =========================================================
 if "banjir" not in state or not isinstance(state["banjir"], dict):
     state["banjir"] = {}
@@ -289,8 +277,7 @@ for kb in KOTA_BANJIR:
                 post_ke_bluesky(
                     teks,
                     img_url=prop.get("image_url"),
-                    img_alt=f"Laporan banjir {nama_kota}",
-                    fallback_visual="clean city flood hazard map visualization with blue water level contour lines, tropical rain, Indonesian urban landscape, no text",
+                    img_alt=f"Foto laporan banjir {nama_kota} dari PetaBencana.id",
                 )
                 state["banjir"][kode] = banjir_id
                 ada_update = True
@@ -299,7 +286,7 @@ for kb in KOTA_BANJIR:
         print(f"Error cek banjir {nama_kota}:", e)
 
 # =========================================================
-# 4. PRAKIRAAN CUACA SELURUH INDONESIA (Rotasi Kota + Visual Cuaca)
+# 4. PRAKIRAAN CUACA SELURUH INDONESIA + CITRA SATELIT ASLI
 # =========================================================
 if state.get("last_cuaca_date") != slot_jam:
     idx = state.get("cuaca_index", 0) % len(KOTA_CUACA)
@@ -317,12 +304,10 @@ if state.get("last_cuaca_date") != slot_jam:
         teks = buat_teks_ai(
             f"Buat 1 post prakiraan cuaca singkat & ramah untuk Bluesky (Bahasa Indonesia, maks 300 karakter, emoji cuaca & #Cuaca{kota['nama']} #BMKG):\n{info}"
         )
-        visual_cuaca = f"weather map and clean atmospheric sky view of {kota['nama']} Indonesia showing {kondisi} weather condition, realistic meteorological graphic, no text"
         post_ke_bluesky(
             teks,
-            img_url=None,
-            img_alt=f"Visual prakiraan cuaca {kota['nama']}: {kondisi}",
-            fallback_visual=visual_cuaca,
+            img_url=BMKG_SATELIT_URL,
+            img_alt=f"Citra Satelit Cuaca BMKG - {kota['nama']}: {kondisi}",
         )
         state["cuaca_index"] = (idx + 1) % len(KOTA_CUACA)
         state["last_cuaca_date"] = slot_jam
@@ -331,7 +316,7 @@ if state.get("last_cuaca_date") != slot_jam:
         print(f"Error cek cuaca {kota['nama']}:", e)
 
 # =========================================================
-# 5. BULETIN KHUSUS (Iklim, Udara/UV, HTH/Penerbangan, Maritim, Waktu, Geofisika)
+# 5. BULETIN KHUSUS (PETA ASLI BMKG / TEKS BERSIH)
 # =========================================================
 if state.get("last_buletin_date") != slot_jam:
     b_idx = state.get("buletin_index", 0) % len(TOPIK_BULETIN)
@@ -346,9 +331,8 @@ if state.get("last_buletin_date") != slot_jam:
         )
         post_ke_bluesky(
             teks,
-            img_url=None,
-            img_alt=f"Ilustrasi {topik['nama']}",
-            fallback_visual=topik["visual"],
+            img_url=topik.get("img_url"),
+            img_alt=f"Peta resmi BMKG - {topik['nama']}",
         )
         state["buletin_index"] = (b_idx + 1) % len(TOPIK_BULETIN)
         state["last_buletin_date"] = slot_jam
